@@ -1,6 +1,6 @@
 ---
-name: Implement SSOJet OIDC Hosted Page
-description: Logic for implementing OIDC authentication using the SSOJet Hosted Login Page. covers client configuration, redirecting users, and handling the callback to validate tokens.
+name: oidc-hosted-page
+description: Implement OIDC authentication using the SSOJet Hosted Login Page — covers client configuration, user redirect, and callback token validation.
 ---
 
 # Implement SSOJet OIDC Hosted Page

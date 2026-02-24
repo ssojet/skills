@@ -1,6 +1,6 @@
 ---
-name: Implement SSOJet OIDC (Next.js)
-description: Logic for implementing "Sign in with SSO" functionality in Next.js applications using SSOJet.
+name: oidc-hosted-page-nextjs
+description: Implement "Sign in with SSO" in Next.js applications using SSOJet OIDC Authorization Code flow with the App Router.
 ---
 
 # Implement SSOJet OIDC (Next.js)
@@ -127,128 +127,61 @@ Create the necessary API routes to handle the OIDC flow.
 
 **1. Login Initiation Route** (`app/api/auth/login/route.ts`):
 
+```typescript
 import { NextResponse } from 'next/server';
 import { getClient } from '@/lib/oidc';
-import { generators } from 'openid-client';
-import { cookies } from 'next/headers';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const login_hint = searchParams.get('login_hint');
-  
-  try {
-    const client = await getClient();
-    const state = generators.state();
+  const client = await getClient();
 
-    const cookieStore = await cookies();
-    cookieStore.set('oidc_state', state, { httpOnly: true, secure: process.env.NODE_ENV === 'production' });
+  // Generate a random state for CSRF protection
+  const state = Math.random().toString(36).substring(2, 15);
 
-    const authorizationUrl = client.authorizationUrl({
-      scope: 'openid profile email',
-      login_hint: login_hint || undefined,
-      state,
-    });
+  const authorizationUrl = client.authorizationUrl({
+    scope: 'openid profile email',
+    login_hint: login_hint || undefined,
+    state,
+  });
 
-    return NextResponse.redirect(authorizationUrl);
-  } catch (error) {
-    console.error('OIDC Login Error:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
-  }
+  const response = NextResponse.redirect(authorizationUrl);
+  // Store state in a cookie to verify in the callback
+  response.cookies.set('oidc_state', state, { 
+    httpOnly: true, 
+    secure: true, 
+    sameSite: 'lax',
+    maxAge: 3600 
+  });
+
+  return response;
 }
 ```
 
 **2. Callback Handler Route** (`app/api/auth/callback/route.ts`):
 
-import { NextResponse } from 'next/server';
+```typescript
+import { NextRequest, NextResponse } from 'next/server';
 import { getClient } from '@/lib/oidc';
-import { cookies } from 'next/headers';
 
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
+  const client = await getClient();
+  const params = client.callbackParams(request.url);
+  
   try {
-    const client = await getClient();
-    const params = client.callbackParams(request.url);
-    
-    const cookieStore = await cookies();
-    const state = cookieStore.get('oidc_state')?.value;
-
-    if (!state) {
-        return NextResponse.redirect(new URL('/login?error=state_missing', request.url));
-    }
-
-    const tokenSet = await client.callback(process.env.REDIRECT_URI, params, { state });
+    const storedState = request.cookies.get('oidc_state')?.value;
+    const tokenSet = await client.callback('http://localhost:3000/api/auth/callback', params, { state: storedState });
     const userinfo = await client.userinfo(tokenSet.access_token!);
     
-    // Clear the state cookie
-    cookieStore.delete('oidc_state');
+    // TODO: Create a session for the user based on `userinfo`
+    console.log('Authenticated User:', userinfo);
 
-    // Store user session
-    cookieStore.set('user_session', JSON.stringify(userinfo), { httpOnly: true, secure: process.env.NODE_ENV === 'production' });
-
+    // Redirect to the dashboard or intended page
     return NextResponse.redirect(new URL('/dashboard', request.url));
   } catch (error) {
     console.error('OIDC Callback Error:', error);
     return NextResponse.redirect(new URL('/login?error=oidc_failed', request.url));
   }
-}
-```
-
-**3. Logout Route** (`app/api/auth/logout/route.ts`):
-
-```typescript
-import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-
-export async function GET(request: Request) {
-    const cookieStore = await cookies();
-    cookieStore.delete('user_session');
-    
-    // Also clear OIDC state if it exists
-    cookieStore.delete('oidc_state');
-
-    return NextResponse.redirect(new URL('/login', request.url));
-}
-```
-
-**4. Dashboard Page** (`app/dashboard/page.tsx`):
-
-Display user details and a logout button.
-
-```tsx
-import { cookies } from 'next/headers';
-import Link from 'next/link';
-
-export default async function Dashboard() {
-  const cookieStore = await cookies();
-  const userSession = cookieStore.get('user_session')?.value;
-  
-  let user = null;
-  if (userSession) {
-    try {
-      user = JSON.parse(userSession);
-    } catch (e) {
-      console.error('Failed to parse user session', e);
-    }
-  }
-
-  return (
-    <div className="p-24">
-        <div className="flex justify-between items-center mb-6">
-            <h1 className="text-3xl font-bold">Dashboard</h1>
-            <Link href="/api/auth/logout" className="bg-red-500 text-white px-4 py-2 rounded">
-              Logout
-            </Link>
-        </div>
-        
-        {user ? (
-            <div className="bg-gray-100 p-6 rounded">
-                <h2 className="text-xl font-semibold mb-4">Authenticated User</h2>
-                <pre>{JSON.stringify(user, null, 2)}</pre>
-            </div>
-        ) : (
-            <p>Please <Link href="/login" className="text-blue-500">login</Link> to view content.</p>
-        )}
-    </div>
-  )
 }
 ```
 
